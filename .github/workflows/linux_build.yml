@@ -57,3 +57,65 @@ jobs:
       run: |
         python -c "from cvxopt import blas,lapack,amd,cholmod,umfpack,glpk,dsdp,gsl,fftw"
         pytest --cov=cvxopt tests
+
+  build-riscv64:
+    runs-on: ubuntu-24.04-riscv
+    env:
+      SUITESPARSE_VERSION: 7.11.0
+      SUITESPARSE_SHA256: 93ed4c4e546a49fc75884c3a8b807d5af4a91e39d191fbbc60a07380b12a35d1
+      CVXOPT_BUILD_DSDP: 1
+      CVXOPT_BUILD_FFTW: 1
+      CVXOPT_BUILD_GLPK: 1
+      CVXOPT_BUILD_GSL: 1
+
+    strategy:
+      matrix:
+        suitesparse: [src, lib]
+
+    steps:
+    - name: Checkout source
+      uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+
+    - name: Install dependencies
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y python3-dev python3-venv libopenblas-dev libsuitesparse-dev libdsdp-dev libfftw3-dev libglpk-dev libgsl0-dev
+        python3 -m venv .venv
+        echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
+        .venv/bin/python -m pip install --upgrade pip
+        .venv/bin/pip install setuptools setuptools_scm build wheel pytest pytest-cov
+
+    - name: Get SuiteSparse source
+      if: ${{ matrix.suitesparse == 'src' }}
+      run: |
+        wget https://github.com/DrTimothyAldenDavis/SuiteSparse/archive/v${SUITESPARSE_VERSION}.tar.gz
+        echo "${SUITESPARSE_SHA256}  v${SUITESPARSE_VERSION}.tar.gz" > SuiteSparse.sha256
+        sha256sum -c SuiteSparse.sha256
+        tar -xf v${SUITESPARSE_VERSION}.tar.gz
+        echo "CVXOPT_SUITESPARSE_SRC_DIR=SuiteSparse-${SUITESPARSE_VERSION}" >> "$GITHUB_ENV"
+
+    - name: Build/install CVXOPT
+      run: |
+        python -m build --wheel
+        pip install --no-index --find-links=${{github.workspace}}/dist cvxopt
+
+    - name: Test with pytest
+      run: |
+        python -c "from cvxopt import blas,lapack,amd,cholmod,umfpack,glpk,dsdp,gsl,fftw"
+        pytest --cov=cvxopt tests
+
+  wheels-riscv64:
+    runs-on: ubuntu-24.04-riscv
+    steps:
+    - name: Checkout source
+      uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+
+    - name: Build and test riscv64 wheels
+      uses: pypa/cibuildwheel@v3.3.1
+      env:
+        CIBW_ARCHS_LINUX: riscv64
+        CIBW_BUILD: cp312-manylinux_riscv64 cp312-musllinux_riscv64
